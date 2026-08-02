@@ -10,16 +10,12 @@ def enrich_metadata(chunks):
             "unknown"
         )
 
+        suffix = Path(source).suffix.lower().lstrip(".") if source != "unknown" else "document"
+
         chunk.metadata.update({
-
-            "document_type": "pdf",
-
-            "file_name": Path(
-                source
-            ).name,
-
+            "document_type": suffix or "document",
+            "file_name": Path(source).name,
             "chunk_id": index,
-
             "pipeline_version": "v1"
         })
 

@@ -1,4 +1,6 @@
-from ingestion.loader import load_pdf
+from pathlib import Path
+
+from ingestion.loader import SUPPORTED_EXTENSIONS, load_document
 from ingestion.cleaner import clean_documents
 from ingestion.structure import detect_structure
 from ingestion.chunker import chunk_documents
@@ -8,32 +10,67 @@ from ingestion.embeddings import get_embedding_model
 from langchain_chroma import Chroma
 
 
-def ingest_pdf(file_path):
+COLLECTION_NAME = "rag_documents"
+ROOT_DIR = Path(__file__).resolve().parent.parent
+PERSIST_DIRECTORY = ROOT_DIR / "chroma_db"
 
-    # 1. Load PDF
-    documents = load_pdf(file_path)
 
-    # 2. Clean Text
-    documents = clean_documents(documents)
+def build_collection_name(file_name):
+    return COLLECTION_NAME
 
-    # 3. Detect Structure
-    documents = detect_structure(documents)
 
-    # 4. Create Chunks
-    chunks = chunk_documents(documents)
+def get_supported_extensions():
+    return sorted(SUPPORTED_EXTENSIONS)
 
-    # 5. Add Metadata
-    chunks = enrich_metadata(chunks)
 
-    # 6. Load Embedding Model
+def get_vectorstore(collection_name: str | None = None):
     embeddings = get_embedding_model()
-
-    # 7. Store Chunks + Embeddings in ChromaDB
-    vectorstore = Chroma.from_documents(
-        documents=chunks,
-        embedding=embeddings,
-        persist_directory="./chroma_db",
-        collection_name="soc_pdf"
+    return Chroma(
+        persist_directory=str(PERSIST_DIRECTORY),
+        collection_name=collection_name or COLLECTION_NAME,
+        embedding_function=embeddings,
     )
 
+
+def ingest_file(file_path, collection_name: str | None = None):
+    path = Path(file_path).expanduser().resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"File not found: {path}")
+
+    suffix = path.suffix.lower()
+    if suffix not in SUPPORTED_EXTENSIONS:
+        raise ValueError(
+            f"Unsupported file type '{suffix}'. Supported: {', '.join(get_supported_extensions())}"
+        )
+
+    documents = load_document(str(path))
+    documents = clean_documents(documents)
+    documents = detect_structure(documents)
+    chunks = chunk_documents(documents)
+    chunks = enrich_metadata(chunks)
+
+    vectorstore = get_vectorstore(collection_name)
+    vectorstore.add_documents(chunks)
+    return vectorstore
+
+
+def ingest_documents(file_paths, collection_name: str | None = None):
+    if isinstance(file_paths, (str, Path)):
+        file_paths = [file_paths]
+
+    all_chunks = []
+    for file_path in file_paths:
+        path = Path(file_path).expanduser().resolve()
+        documents = load_document(str(path))
+        documents = clean_documents(documents)
+        documents = detect_structure(documents)
+        chunks = chunk_documents(documents)
+        chunks = enrich_metadata(chunks)
+        all_chunks.extend(chunks)
+
+    if not all_chunks:
+        raise ValueError("No content chunks were generated from the provided files")
+
+    vectorstore = get_vectorstore(collection_name)
+    vectorstore.add_documents(all_chunks)
     return vectorstore
